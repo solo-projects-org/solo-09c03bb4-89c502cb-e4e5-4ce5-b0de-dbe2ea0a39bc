@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}换表上传 · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>换表上传</h1>
+<p class="muted">
+  选中一条或多条线路，上传它们的<strong>完整新版 CSV</strong>。系统只重算与这些线路相关的约定；
+  若某条约定出现到达班次缺失或无车可接，会列出断接并整批退回，已生效数据不变。
+</p>
+
+<form class="card" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>批次标签
+    <input type="text" name="label" value="{{ label }}" placeholder="例如：12 月 6 日 A 线改点">
+  </label>
+  <fieldset>
+    <legend>换表线路</legend>
+    <div class="checklist">
+      {% for route in routes %}
+        <label class="check">
+          <input type="checkbox" name="routes" value="{{ route.code }}"
+                 {% if route.code in selected %}checked{% endif %}>
+          <span>{{ route.code }}{% if route.name %}（{{ route.name }}）{% endif %}</span>
+          <span class="muted">{{ route.row_count }} 行</span>
+        </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <label>完整新版 CSV（可一次选多个文件；须覆盖全部所选线路，不得含未选线路）
+    <input type="file" name="file" accept=".csv,text/csv" multiple required>
+  </label>
+  <div class="actions">
+    <button class="button" type="submit">核对所选线路</button>
+  </div>
+</form>
+
+<section class="card">
+  <h2>说明</h2>
+  <ul>
+    <li>上传文件是所选线路的<strong>全量替换</strong>：未出现在文件中的班次视为取消。</li>
+    <li>未选中的线路沿用已生效时刻；它们的接驳班次也会参与本次核对。</li>
+    <li>核对通过的批次可在“批次”页发布；发布时会重新计入此前已生效的改动，再次复核。</li>
+  </ul>
+</section>
+{% endblock %}

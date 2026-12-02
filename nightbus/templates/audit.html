@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>变更日志</h1>
+<section class="card">
+  <table>
+    <thead><tr><th>时间</th><th>类型</th><th>详情</th></tr></thead>
+    <tbody>
+    {% for entry in entries %}
+      <tr><td>{{ entry.created_at }}</td><td>{{ entry.kind }}</td><td class="mono">{{ entry.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if not entries %}<p class="muted">暂无记录。</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,9 @@
+stop,arr_route,arr_trip,conn_route,min_minutes,max_minutes
+中央站,A,A1,B,3,15
+中央站,A,A2,B,5,20
+中央站,A,A3,B,0,10
+东门,B,B1,C,5,12
+南苑,C,C1,D,2,6
+南苑,D,D1,C,25,40
+中央站,D,D1,A,10,20
+北桥,E,E1,F,5,15

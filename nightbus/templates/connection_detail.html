@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}约定 · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>约定：{{ agreement.stop }} · {{ agreement.arr_route }} {{ agreement.arr_trip }} → {{ agreement.conn_route }}</h1>
+<p class="muted">换乘窗口 {{ agreement.min_minutes }}–{{ agreement.max_minutes }} 分钟（含两端）。
+下列班次来自当前已生效时刻。</p>
+
+<section class="card">
+  {% if options %}
+  <table>
+    <thead><tr><th>接驳班次</th><th>到达</th><th>发车</th><th>等待分钟</th></tr></thead>
+    <tbody>
+    {% for opt in options %}
+      <tr>
+        <td>{{ opt.conn_route }} {{ opt.conn_trip }}</td>
+        <td>{{ opt.arr_arrival|clock }}</td>
+        <td>{{ opt.conn_arrival|clock }} → {{ opt.conn_departure|clock }}</td>
+        <td>{{ opt.wait_minutes }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">当前没有可接驳班次（若刚有换表生效，说明该约定已断接）。</p>
+  {% endif %}
+</section>
+{% endblock %}

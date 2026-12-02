@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}首次导入 · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>首次导入服务日</h1>
+<p class="muted">仅能导入一次。导入时会完整校核所有约定；若存在到达班次缺失或无车可接，整批不导入。</p>
+
+<section class="card">
+  <h2>CSV 格式</h2>
+  <p>站点时刻 <code>stop_times.csv</code>：</p>
+  <pre class="example">route_code,route_name,stop,trip,arrival,departure
+A,A 线,中央站,A1,23:58,24:00
+A,A 线,东门,A1,24:12,24:13</pre>
+  <p>接驳约定 <code>connections.csv</code>：</p>
+  <pre class="example">stop,arr_route,arr_trip,conn_route,min_minutes,max_minutes
+中央站,A,A1,B,3,15</pre>
+  <p class="muted">时刻从服务日零点计分钟，过午夜继续累加（24:00、25:10）。换乘分钟上下限含两端。</p>
+</section>
+
+<form class="card" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>服务日
+    <input type="date" name="service_date" value="{{ form.get('service_date', '2026-12-05') }}" required>
+  </label>
+  <label>站点到发时刻 CSV
+    <input type="file" name="stop_times" accept=".csv,text/csv" required>
+  </label>
+  <label>接驳约定 CSV
+    <input type="file" name="connections" accept=".csv,text/csv" required>
+  </label>
+  <div class="actions">
+    <button class="button" type="submit">校验并导入</button>
+  </div>
+</form>
+
+<form class="card" method="post" action="{{ url_for('main.import_sample') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <p>不想准备文件？直接载入内置跨午夜样例（服务日 2026-12-05）。</p>
+  <button class="button secondary" type="submit">载入内置样例</button>
+</form>
+{% endblock %}

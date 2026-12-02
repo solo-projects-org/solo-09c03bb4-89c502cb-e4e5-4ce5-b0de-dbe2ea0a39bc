@@ -1,0 +1,5 @@
+route_code,route_name,stop,trip,arrival,departure
+E,E 线,北桥,E1,24:33,24:34
+E,E 线,东门,E1,24:47,24:48
+E,E 线,北桥,E2,25:12,25:13
+E,E 线,东门,E2,25:26,25:27

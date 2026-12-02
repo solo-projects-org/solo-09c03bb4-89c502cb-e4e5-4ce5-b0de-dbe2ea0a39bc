@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>服务日总览</h1>
+
+{% if not service_day %}
+  <section class="card highlight">
+    <h2>尚未导入服务日</h2>
+    <p>首次使用请导入一个服务日的站点到发时刻（<code>stop_times.csv</code>）与接驳约定（<code>connections.csv</code>）。</p>
+    <p>
+      <a class="button" href="{{ url_for('main.initial_import') }}">前往首次导入</a>
+      <form class="inline" method="post" action="{{ url_for('main.import_sample') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button secondary" type="submit">一键载入内置样例</button>
+      </form>
+    </p>
+  </section>
+{% else %}
+  <section class="grid">
+    <div class="stat"><span>服务日</span><strong>{{ service_day.service_date }}</strong></div>
+    <div class="stat"><span>已发布版本</span><strong>v{{ version }}</strong></div>
+    <div class="stat"><span>站点时刻行</span><strong>{{ stop_time_count }}</strong></div>
+    <div class="stat"><span>接驳约定</span><strong>{{ connection_count }}</strong></div>
+    <div class="stat"><span>可查询接驳班次</span><strong>{{ option_count }}</strong></div>
+    <div class="stat"><span>已生效批次</span><strong>{{ published_count }}</strong></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>线路</h2>
+      <a class="button" href="{{ url_for('main.upload') }}">上传换表</a>
+    </div>
+    <table>
+      <thead><tr><th>线路</th><th>名称</th><th>时刻行</th></tr></thead>
+      <tbody>
+      {% for route in routes %}
+        <tr>
+          <td><a href="{{ url_for('main.connections', route=route.code) }}">{{ route.code }}</a></td>
+          <td>{{ route.name or '—' }}</td>
+          <td>{{ route.row_count }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>最近批次</h2>
+    {% include "_batch_table.html" %}
+  </section>
+{% endif %}
+
+<section class="card">
+  <h2>样例与说明</h2>
+  <ul>
+    <li><a href="{{ url_for('main.download_sample', name='stop_times.csv') }}">stop_times.csv</a> — 初始服务日时刻（含跨午夜 24:xx / 25:xx）</li>
+    <li><a href="{{ url_for('main.download_sample', name='connections.csv') }}">connections.csv</a> — 接驳约定</li>
+    <li><a href="{{ url_for('main.download_sample', name='stop_times_v2_a.csv') }}">stop_times_v2_a.csv</a> — 线路 A 新版</li>
+    <li><a href="{{ url_for('main.download_sample', name='stop_times_v2_b.csv') }}">stop_times_v2_b.csv</a> — 线路 E 新版（与 A 的换表互不相干）</li>
+  </ul>
+</section>
+{% endblock %}

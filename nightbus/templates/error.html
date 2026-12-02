@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ code }}</h1>
+<section class="card">
+  <p>{{ message }}</p>
+  <p><a class="button" href="{{ url_for('main.index') }}">返回总览</a></p>
+</section>
+{% endblock %}

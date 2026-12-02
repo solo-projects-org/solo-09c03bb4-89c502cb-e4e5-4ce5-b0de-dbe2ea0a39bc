@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}批次 #{{ batch.id }} · {{ app_name }}{% endblock %}
+{% block content %}
+{% set labels = {
+  'draft': '草稿',
+  'rejected': '已退回',
+  'checked': '已核对',
+  'published': '已生效'
+} %}
+<h1>批次 #{{ batch.id }} · {{ batch.label }}</h1>
+
+<section class="card">
+  <dl class="facts">
+    <div><dt>状态</dt><dd><span class="pill status-{{ batch.status }}">{{ labels.get(batch.status, batch.status) }}</span></dd></div>
+    <div><dt>类型</dt><dd>{{ '首次全量导入' if batch.kind == 'initial' else '换表上传' }}</dd></div>
+    <div><dt>所选线路</dt><dd>{{ batch.selected_routes }}</dd></div>
+    <div><dt>核对基线</dt><dd>v{{ batch.checked_version }}</dd></div>
+    <div><dt>当前已发布版本</dt><dd>v{{ current_version }}</dd></div>
+    <div><dt>生效版本</dt><dd>{% if batch.publish_version %}v{{ batch.publish_version }}{% else %}—{% endif %}</dd></div>
+    <div><dt>核对时间</dt><dd>{{ batch.checked_at or '—' }}</dd></div>
+  </dl>
+  {% if stale %}
+    <div class="notice notice-{{ stale.level }}">{{ stale.message }}</div>
+  {% endif %}
+  {% if batch.note %}<p class="muted">{{ batch.note }}</p>{% endif %}
+
+  <div class="actions">
+    {% if batch.status in ('checked', 'rejected') and batch.kind == 'upload' %}
+      <form class="inline" method="post" action="{{ url_for('main.batch_publish', batch_id=batch.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button" type="submit">发布整批（复核后生效）</button>
+      </form>
+      <form class="inline" method="post" action="{{ url_for('main.batch_recheck', batch_id=batch.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button secondary" type="submit">按当前已生效数据重新核对</button>
+      </form>
+    {% endif %}
+    {% if batch.status != 'published' %}
+      <form class="inline" method="post" action="{{ url_for('main.batch_discard', batch_id=batch.id) }}"
+            onsubmit="return confirm('确认删除批次 #{{ batch.id }}？');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button danger" type="submit">删除批次</button>
+      </form>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>上传的线路时刻</h2>
+  <table>
+    <thead><tr><th>线路</th><th>班次</th><th>时刻行</th></tr></thead>
+    <tbody>
+    {% for row in summary %}
+      <tr><td>{{ row.route_code }}</td><td>{{ row.trip_count }}</td><td>{{ row.row_count }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>相关约定核对（{{ results|length }} 条，断接 {{ broken|length }} 条）</h2>
+  {% if broken %}
+    <div class="notice notice-error">
+      本批存在断接约定，已整批退回，未改动任何已生效数据。
+    </div>
+  {% endif %}
+  {% if results %}
+  <table class="wide">
+    <thead>
+      <tr>
+        <th>站点</th><th>到达</th><th>接驳线路</th><th>换乘窗口</th><th>结果</th><th>可接驳班次</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for res in results %}
+      <tr class="{{ 'row-broken' if res.status != 'ok' else '' }}">
+        <td>{{ res.stop }}</td>
+        <td>{{ res.arr_route }} {{ res.arr_trip }}</td>
+        <td>{{ res.conn_route }}</td>
+        <td>{{ res.min_minutes }}–{{ res.max_minutes }} 分钟</td>
+        <td>
+          {% if res.status == 'ok' %}
+            <span class="pill ok">可接</span>
+          {% else %}
+            <span class="pill bad">断接</span>
+            <div class="reason">{{ res.reason }}</div>
+          {% endif %}
+        </td>
+        <td>
+          {% if res.options %}
+            <ul class="options">
+            {% for opt in res.options %}
+              <li>{{ opt.conn_route }} {{ opt.conn_trip }} · 发 {{ opt.conn_departure|clock }} · 等 {{ opt.wait_minutes }} 分</li>
+            {% endfor %}
+            </ul>
+          {% else %}
+            <span class="muted">—</span>
+          {% endif %}
+          {% if res.removed or res.added %}
+            <div class="diff">
+              <span class="muted">{{ '较生效前版本：' if batch.status == 'published' else '较当前已生效：' }}</span>
+              {% for item in res.removed %}
+                <span class="removed">− {{ item.trip }} {{ item.departure|clock }}（等 {{ item.wait }} 分）</span>
+              {% endfor %}
+              {% for item in res.added %}
+                <span class="added">+ {{ item.trip }} {{ item.departure|clock }}（等 {{ item.wait }} 分）</span>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted">本批没有涉及任何约定。</p>
+  {% endif %}
+</section>
+{% endblock %}

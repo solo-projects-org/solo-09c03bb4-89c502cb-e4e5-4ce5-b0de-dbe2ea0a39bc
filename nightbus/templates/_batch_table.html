@@ -1,0 +1,28 @@
+{% set labels = {
+  'draft': '草稿',
+  'rejected': '已退回',
+  'checked': '已核对',
+  'published': '已生效'
+} %}
+{% if batches %}
+<table>
+  <thead>
+    <tr><th>批次</th><th>标签</th><th>线路</th><th>状态</th><th>核对基线</th><th>生效版本</th><th>创建时间</th></tr>
+  </thead>
+  <tbody>
+  {% for batch in batches %}
+    <tr>
+      <td><a href="{{ url_for('main.batch_detail', batch_id=batch.id) }}">#{{ batch.id }}</a></td>
+      <td>{{ batch.label }}</td>
+      <td>{{ batch.selected_routes }}</td>
+      <td><span class="pill status-{{ batch.status }}">{{ labels.get(batch.status, batch.status) }}</span></td>
+      <td>v{{ batch.checked_version }}</td>
+      <td>{% if batch.publish_version %}v{{ batch.publish_version }}{% else %}—{% endif %}</td>
+      <td>{{ batch.created_at }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">还没有批次。</p>
+{% endif %}

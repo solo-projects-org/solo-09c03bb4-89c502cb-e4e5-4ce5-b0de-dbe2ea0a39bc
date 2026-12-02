@@ -1,0 +1,23 @@
+services:
+  nightbus:
+    build: .
+    image: nightbus-checker:latest
+    ports:
+      - "8000:8000"
+    environment:
+      NIGHTBUS_DB: /data/nightbus.sqlite3
+      NIGHTBUS_SAMPLES: /app/samples
+      NIGHTBUS_SECRET_KEY: change-me-in-production
+      TZ: Asia/Shanghai
+    volumes:
+      - nightbus-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  nightbus-data:

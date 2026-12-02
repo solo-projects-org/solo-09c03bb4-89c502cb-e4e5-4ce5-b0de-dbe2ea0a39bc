@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}数据自检 · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>数据自检</h1>
+<p class="muted">
+  直接用当前<strong>已生效</strong>的时刻重新计算约定，并与页面上可查询的接驳班次逐条比对，
+  用于确认换表生效后数据一致。与任何批次无关。
+</p>
+
+<form class="card" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <fieldset>
+    <legend>自检线路（全不选 = 全部约定）</legend>
+    <div class="checklist">
+      {% for route in routes %}
+        <label class="check">
+          <input type="checkbox" name="routes" value="{{ route }}" {% if route in selected %}checked{% endif %}>
+          <span>{{ route }}</span>
+        </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <div class="actions"><button class="button" type="submit">开始自检</button></div>
+</form>
+
+{% if report %}
+<section class="card">
+  <h2>自检结果（已发布版本 v{{ report.version }}）</h2>
+  <ul>
+    <li>检查约定：{{ report.checked }} 条</li>
+    <li>发现断接：{{ report.broken|length }} 条</li>
+    <li>存储班次与时刻不一致：{{ report.mismatches|length }} 条</li>
+  </ul>
+  {% if report.broken %}
+    <div class="notice notice-error">
+      <ul>
+      {% for res in report.broken %}
+        <li>站点 {{ res.stop }}：{{ res.arr_route }} {{ res.arr_trip }} → {{ res.conn_route }}：{{ res.reason }}</li>
+      {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+  {% if report.mismatches %}
+    <div class="notice notice-warn">
+      <ul>{% for line in report.mismatches %}<li>{{ line }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
+  {% if not report.broken and not report.mismatches %}
+    <div class="notice notice-info">全部一致。</div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>约定查询</h1>
+<form class="card filters" method="get">
+  <label>站点
+    <select name="stop">
+      <option value="">全部</option>
+      {% for stop in stops %}
+        <option value="{{ stop }}" {% if stop == selected_stop %}selected{% endif %}>{{ stop }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>线路
+    <select name="route">
+      <option value="">全部</option>
+      {% for route in routes %}
+        <option value="{{ route }}" {% if route == selected_route %}selected{% endif %}>{{ route }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <div class="actions"><button class="button" type="submit">筛选</button></div>
+</form>
+
+<section class="card">
+  <table>
+    <thead>
+      <tr><th>站点</th><th>到达</th><th>接驳线路</th><th>换乘窗口</th><th>当前可接驳班次</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for conn in connections %}
+      <tr>
+        <td>{{ conn.stop }}</td>
+        <td>{{ conn.arr_route }} {{ conn.arr_trip }}</td>
+        <td>{{ conn.conn_route }}</td>
+        <td>{{ conn.min_minutes }}–{{ conn.max_minutes }} 分钟</td>
+        <td>{{ option_counts.get(conn.id, 0) }}</td>
+        <td><a href="{{ url_for('main.connection_detail', connection_id=conn.id) }}">查看班次</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if not connections %}<p class="muted">没有匹配的约定。</p>{% endif %}
+</section>
+{% endblock %}
