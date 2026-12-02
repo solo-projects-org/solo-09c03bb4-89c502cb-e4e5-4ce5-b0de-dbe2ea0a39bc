@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}原件核验结果 · {{ app_name }}{% endblock %}
+{% block content %}
+{% set ag = report.agreement %}
+<h1>原件核验结果</h1>
+<p class="muted">
+  约定：{{ ag.stop }} · {{ ag.arr_route }} {{ ag.arr_trip }} → {{ ag.conn_route }} ·
+  核验侧：{{ '到站侧（' ~ ag.arr_route ~ ' ' ~ ag.arr_trip ~ '）' if report.side == 'arrival' else '接驳发车侧（' ~ ag.conn_route ~ '）' }}
+</p>
+
+<section class="card">
+{% if report.status == 'matched' %}
+  <div class="notice notice-info">
+    <h2 style="margin:0 0 8px;">✅ 字节完全一致，确认为当前接驳使用的原件</h2>
+    <dl class="facts">
+      <div><dt>原文件名</dt><dd>{{ report.target.filename }}{% if report.target.file_ordinal > 1 %}（批内第 {{ report.target.file_ordinal }} 个同名文件）{% endif %}</dd></div>
+      <div><dt>记录起始行号</dt><dd>第 {{ report.line_no }} 行</dd></div>
+      <div><dt>原件大小</dt><dd>{{ report.target.byte_size }} 字节</dd></div>
+      <div><dt>SHA-256</dt><dd class="mono">{{ report.target.sha256 }}</dd></div>
+    </dl>
+  </div>
+{% elif report.status == 'mismatch' %}
+  <div class="notice notice-error">
+    <h2 style="margin:0 0 8px;">❌ 文件不符，不是该侧当前生效的原件</h2>
+    <ul>
+      {% for reason in report.reasons %}<li>{{ reason }}</li>{% endfor %}
+    </ul>
+    <dl class="facts">
+      <div><dt>期望原件</dt><dd>{{ report.target.filename }}{% if report.target.file_ordinal > 1 %}（批内第 {{ report.target.file_ordinal }} 个同名文件）{% endif %} · {{ report.target.byte_size }} 字节</dd></div>
+      <div><dt>上传文件</dt><dd>{{ report.upload_name }} · {{ report.upload_size }} 字节</dd></div>
+      <div><dt>原件 SHA-256</dt><dd class="mono">{{ report.target.sha256 }}</dd></div>
+      <div><dt>上传 SHA-256</dt><dd class="mono">{{ report.upload_sha256 }}</dd></div>
+    </dl>
+    {% if report.record_diffs %}
+    <h2>记录差异（最多展示如下）</h2>
+    <ul>
+      {% for diff in report.record_diffs[:20] %}<li>{{ diff }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+{% elif report.status == 'stale' %}
+  <div class="notice notice-warn">
+    <h2 style="margin:0 0 8px;">⚠️ 请刷新后重试</h2>
+    <p>{{ report.reason }}</p>
+    <p class="muted">未执行字节比对，数据库未做任何改动。</p>
+  </div>
+{% elif report.status == 'no_evidence' %}
+  <div class="notice notice-warn">
+    <h2 style="margin:0 0 8px;">无法核验：缺少原始文件凭证</h2>
+    <p>该侧时刻来自升级前的旧 SQLite 数据卷，系统没有保存当时 CSV 的原始字节，因此无法进行完整字节核验。</p>
+    {% if report.fallback_batch %}
+      <p>可确认的来源批次：<strong>#{{ report.fallback_batch.id }} {{ report.fallback_batch.label }}</strong>
+        {% if report.fallback_batch.publish_version %}（v{{ report.fallback_batch.publish_version }}）{% endif %}。
+        对线路 {{ report.route }} 重新执行一次换表上传后，新原件即会留存凭证并支持核验。</p>
+    {% else %}
+      <p>且找不到可确认的来源批次。对线路 {{ report.route }} 重新执行一次换表上传后即可恢复核验。</p>
+    {% endif %}
+  </div>
+{% endif %}
+</section>
+
+<div class="actions">
+  <a class="button secondary" href="{{ url_for('main.connection_detail', connection_id=connection_id) }}">返回约定详情</a>
+</div>
+{% endblock %}

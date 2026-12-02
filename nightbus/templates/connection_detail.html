@@ -3,19 +3,90 @@
 {% block content %}
 <h1>约定：{{ agreement.stop }} · {{ agreement.arr_route }} {{ agreement.arr_trip }} → {{ agreement.conn_route }}</h1>
 <p class="muted">换乘窗口 {{ agreement.min_minutes }}–{{ agreement.max_minutes }} 分钟（含两端）。
-下列班次来自当前已生效时刻。</p>
+下列班次与来源均来自当前已生效时刻；查询与原件核验使用同一份生效数据。</p>
 
 <section class="card">
+  <h2>到站侧（到达 {{ agreement.arr_route }} {{ agreement.arr_trip }}）来源</h2>
+  {% if not arrival.exists %}
+    <div class="notice notice-error">
+      到达班次 {{ agreement.arr_route }} {{ agreement.arr_trip }} 在当前生效时刻中已不存在（班次取消或换表），
+      本约定暂无可接班次。
+    </div>
+  {% elif arrival.source %}
+    {% set src = arrival.source %}
+    <dl class="facts">
+      <div><dt>到站时刻</dt><dd>{{ arrival.arrival|clock }}（发 {{ arrival.departure|clock }}）</dd></div>
+      <div><dt>原文件名</dt><dd>{{ src.filename }}{% if src.file_ordinal > 1 %}（批内第 {{ src.file_ordinal }} 个同名文件）{% endif %}</dd></div>
+      <div><dt>记录起始行号</dt><dd>第 {{ src.line_no }} 行</dd></div>
+      <div><dt>来源批次</dt><dd>
+        {% if src.batch %}#{{ src.batch.id }} {{ src.batch.label }}{% if src.batch.publish_version %}（v{{ src.batch.publish_version }}）{% endif %}{% else %}—{% endif %}
+      </dd></div>
+      <div><dt>大小 / SHA-256</dt><dd class="mono">{{ src.byte_size }} B · {{ src.sha256[:16] }}…</dd></div>
+    </dl>
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('main.verify_source', connection_id=agreement.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="side" value="arrival">
+      <input type="hidden" name="source_file_id" value="{{ src.source_file_id }}">
+      <label>上传手头的到站侧 CSV，核验该侧原件的完整字节
+        <input type="file" name="csv" accept=".csv,text/csv" required>
+      </label>
+      <div class="actions"><button class="button" type="submit">核验到站侧原件</button></div>
+    </form>
+  {% else %}
+    <div class="notice notice-warn">
+      该记录来自升级前的旧 SQLite 数据卷，未保存原始文件凭证，无法做完整字节核验。
+      {% if arrival.fallback_batch %}
+        可确认其所属批次为 <strong>#{{ arrival.fallback_batch.id }} {{ arrival.fallback_batch.label }}</strong>
+        {% if arrival.fallback_batch.publish_version %}（v{{ arrival.fallback_batch.publish_version }}）{% endif %}；
+        重新换表上传该线路后即可恢复字节核验。
+      {% else %}
+        且找不到可确认的来源批次；重新换表上传该线路后即可恢复字节核验。
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>接驳发车侧可接班次（{{ options|length }}）</h2>
   {% if options %}
   <table>
-    <thead><tr><th>接驳班次</th><th>到达</th><th>发车</th><th>等待分钟</th></tr></thead>
+    <thead><tr><th>接驳班次</th><th>到达</th><th>发车</th><th>等待分钟</th><th>来源批次 / 原件</th><th>原件核验</th></tr></thead>
     <tbody>
     {% for opt in options %}
+      {% set ps = option_sources[loop.index0] %}
       <tr>
         <td>{{ opt.conn_route }} {{ opt.conn_trip }}</td>
         <td>{{ opt.arr_arrival|clock }}</td>
         <td>{{ opt.conn_arrival|clock }} → {{ opt.conn_departure|clock }}</td>
         <td>{{ opt.wait_minutes }}</td>
+        <td>
+          {% if ps.source %}
+            {% set dsrc = ps.source %}
+            <div>{{ dsrc.filename }}{% if dsrc.file_ordinal > 1 %}（批内第 {{ dsrc.file_ordinal }} 个同名文件）{% endif %}</div>
+            <div class="muted">第 {{ dsrc.line_no }} 行 ·
+              {% if dsrc.batch %}批次 #{{ dsrc.batch.id }}{% if dsrc.batch.publish_version %} v{{ dsrc.batch.publish_version }}{% endif %}{% else %}批次未知{% endif %}
+            </div>
+          {% else %}
+            <span class="muted">
+              旧数据卷，缺原件凭证，无法字节核验。
+              {% if ps.fallback_batch %}可确认批次 #{{ ps.fallback_batch.id }} {{ ps.fallback_batch.label }}。{% endif %}
+            </span>
+          {% endif %}
+        </td>
+        <td>
+          {% if ps.source %}
+          <form method="post" enctype="multipart/form-data" action="{{ url_for('main.verify_source', connection_id=agreement.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="side" value="departure">
+            <input type="hidden" name="option_id" value="{{ opt.id }}">
+            <input type="hidden" name="source_file_id" value="{{ ps.source.source_file_id }}">
+            <input type="file" name="csv" accept=".csv,text/csv" required>
+            <button class="button secondary" type="submit">核验</button>
+          </form>
+          {% else %}
+            <span class="pill status-draft">不可核验</span>
+          {% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>

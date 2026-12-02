@@ -58,6 +58,29 @@
 </section>
 
 <section class="card">
+  <h2>原件凭证（{{ source_files|length }} 个文件）</h2>
+  {% if source_files %}
+  <p class="muted">首次导入与每次换表都会留存上传 CSV 的完整字节；同批同名文件按批内序号区分。</p>
+  <table>
+    <thead><tr><th>用途</th><th>原文件名</th><th>批内序号</th><th>字节</th><th>SHA-256</th></tr></thead>
+    <tbody>
+    {% for sf in source_files %}
+      <tr>
+        <td>{{ '接驳约定' if sf.role == 'connections' else '站点时刻' }}</td>
+        <td>{{ sf.filename }}</td>
+        <td>{{ sf.file_ordinal }}</td>
+        <td>{{ sf.byte_size }}</td>
+        <td class="mono">{{ sf.sha256[:16] }}…</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">该批次没有留存原件凭证（升级前的旧数据卷）。涉及线路重新换表上传后即可恢复核验。</p>
+  {% endif %}
+</section>
+
+<section class="card">
   <h2>相关约定核对（{{ results|length }} 条，断接 {{ broken|length }} 条）</h2>
   {% if broken %}
     <div class="notice notice-error">

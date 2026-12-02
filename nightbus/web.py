@@ -21,7 +21,7 @@ from flask import (
     url_for,
 )
 
-from . import service
+from . import provenance, service
 from .db import connect
 from .parsing import (
     MAX_SERVICE_MINUTE,
@@ -30,6 +30,7 @@ from .parsing import (
     parse_connections,
     parse_stop_times,
 )
+from .provenance import SourceFile
 
 bp = Blueprint("main", __name__)
 
@@ -163,9 +164,19 @@ def initial_import():
                 raise DataError("请上传站点到发时刻 CSV。")
             if not conn_file or not conn_file.filename:
                 raise DataError("请上传接驳约定 CSV。")
-            stop_rows, names = parse_stop_times(stop_file.read(), stop_file.filename)
-            agreements = parse_connections(conn_file.read(), conn_file.filename)
-            batch_id = service.import_initial(conn, service_date, stop_rows, agreements, names)
+            stop_bytes = stop_file.read()
+            conn_bytes = conn_file.read()
+            stop_rows, names = parse_stop_times(stop_bytes, stop_file.filename)
+            agreements = parse_connections(conn_bytes, conn_file.filename)
+            batch_id = service.import_initial(
+                conn,
+                service_date,
+                stop_rows,
+                agreements,
+                names,
+                stop_sources=[SourceFile(stop_file.filename, stop_bytes)],
+                connection_source=SourceFile(conn_file.filename, conn_bytes, role="connections"),
+            )
         except (DataError, service.ServiceError) as exc:
             flash(str(exc), "error")
             return render_template("import.html", form=request.form, max_minute=MAX_SERVICE_MINUTE), 400
@@ -183,9 +194,19 @@ def import_sample():
         return redirect(url_for("main.index"))
     path = Path(current_app.config["SAMPLES_DIR"])
     try:
-        stop_rows, names = parse_stop_times((path / "stop_times.csv").read_bytes(), "stop_times.csv")
-        agreements = parse_connections((path / "connections.csv").read_bytes(), "connections.csv")
-        batch_id = service.import_initial(conn, "2026-12-05", stop_rows, agreements, names)
+        stop_bytes = (path / "stop_times.csv").read_bytes()
+        conn_bytes = (path / "connections.csv").read_bytes()
+        stop_rows, names = parse_stop_times(stop_bytes, "stop_times.csv")
+        agreements = parse_connections(conn_bytes, "connections.csv")
+        batch_id = service.import_initial(
+            conn,
+            "2026-12-05",
+            stop_rows,
+            agreements,
+            names,
+            stop_sources=[SourceFile("stop_times.csv", stop_bytes)],
+            connection_source=SourceFile("connections.csv", conn_bytes, role="connections"),
+        )
     except (OSError, DataError, service.ServiceError) as exc:
         flash(f"载入样例失败：{exc}", "error")
         return redirect(url_for("main.initial_import"))
@@ -228,10 +249,13 @@ def upload():
                 raise DataError("请上传所选线路的完整新版 CSV。")
             rows = []
             names: dict[str, str] = {}
+            sources: list[SourceFile] = []
             seen: dict[tuple[str, str, str], str] = {}
             for upload_file in upload_files:
                 filename = upload_file.filename or "CSV"
-                parsed, file_names = parse_stop_times(upload_file.read(), filename)
+                raw = upload_file.read()
+                sources.append(SourceFile(filename, raw))
+                parsed, file_names = parse_stop_times(raw, filename)
                 for row in parsed:
                     key = (row.route_code, row.stop, row.trip)
                     if key in seen:
@@ -242,7 +266,7 @@ def upload():
                     seen[key] = filename
                 rows.extend(parsed)
                 names.update(file_names)
-            batch_id = service.create_upload_batch(conn, label, selected, rows, names)
+            batch_id = service.create_upload_batch(conn, label, selected, rows, names, sources)
         except (DataError, service.ServiceError) as exc:
             flash(str(exc), "error")
             return (
@@ -291,6 +315,7 @@ def batch_detail(batch_id: int):
         abort(404, description=str(exc))
     results = service.batch_connection_results(conn, batch_id)
     summary = service.batch_row_summary(conn, batch_id)
+    source_files = provenance.batch_source_files(conn, batch_id)
     broken = [r for r in results if r["status"] != "ok"]
     stale = service.staleness(conn, batch)
     current_version = service.publish_version(conn)
@@ -303,6 +328,7 @@ def batch_detail(batch_id: int):
         results=results,
         broken=broken,
         summary=summary,
+        source_files=source_files,
         stale=stale,
         current_version=current_version,
         affected_ids=affected_ids,
@@ -398,7 +424,51 @@ def connection_detail(connection_id: int):
     except service.ServiceError as exc:
         abort(404, description=str(exc))
     options = service.published_options(conn, connection_id)
-    return render_template("connection_detail.html", agreement=agreement, options=options)
+    arrival = provenance.arrival_provenance(conn, agreement)
+    option_sources = [provenance.option_provenance(conn, opt) for opt in options]
+    return render_template(
+        "connection_detail.html",
+        agreement=agreement,
+        options=options,
+        arrival=arrival,
+        option_sources=option_sources,
+    )
+
+
+@bp.route("/connections/<int:connection_id>/verify-source", methods=["POST"])
+def verify_source(connection_id: int):
+    conn = get_db()
+    side = (request.form.get("side") or "").strip()
+    option_id_raw = (request.form.get("option_id") or "").strip()
+    file_id_raw = (request.form.get("source_file_id") or "").strip()
+    upload = request.files.get("csv")
+    try:
+        if side not in ("arrival", "departure"):
+            raise DataError("核验侧别无效。")
+        if not file_id_raw.isdigit():
+            raise DataError("缺少原件凭证标识，请从约定详情页重新进入。")
+        option_id = int(option_id_raw) if option_id_raw else None
+        if side == "departure" and not option_id:
+            raise DataError("缺少要核验的接驳班次，请从约定详情页重新进入。")
+        if not upload or not upload.filename:
+            raise DataError("请选择供应商补发的 CSV 文件。")
+        report = provenance.verify_upload(
+            conn,
+            connection_id,
+            side,
+            option_id,
+            int(file_id_raw),
+            upload.read(),
+            upload.filename,
+        )
+    except (DataError, service.ServiceError) as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("main.connection_detail", connection_id=connection_id))
+    return render_template(
+        "source_verify.html",
+        report=report,
+        connection_id=connection_id,
+    )
 
 
 @bp.route("/verify", methods=["GET", "POST"])

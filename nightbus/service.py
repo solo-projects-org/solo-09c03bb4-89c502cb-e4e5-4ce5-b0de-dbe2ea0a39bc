@@ -7,7 +7,8 @@ import sqlite3
 from datetime import datetime
 from typing import Iterable
 
-from .parsing import ConnectionRow, StopRow, format_time
+from .parsing import ConnectionRow, StopRow, format_time, parse_stop_times
+from .provenance import SourceFile, save_source_file
 
 PUBLISH_VERSION_KEY = "publish_version"
 
@@ -210,6 +211,41 @@ def _evaluate(
 # initial import
 
 
+def _row_source_index(stop_sources: list[SourceFile]) -> dict[tuple, tuple[SourceFile, int]]:
+    """Map every parsed record key to (its SourceFile, 1-based line number)."""
+    index: dict[tuple, tuple[SourceFile, int]] = {}
+    for source in stop_sources:
+        for row in parse_stop_times(source.content, source.filename)[0]:
+            index[(row.route_code, row.stop, row.trip)] = (source, row.line_no)
+    return index
+
+
+def _persist_source_files(
+    conn: sqlite3.Connection,
+    batch_id: int,
+    stop_sources: list[SourceFile],
+    connection_source: SourceFile | None,
+) -> dict[int, int]:
+    """Store original bytes; map id(object()) -> persisted source_files.id."""
+    file_ids: dict[int, int] = {}
+    for ordinal, source in enumerate(stop_sources, start=1):
+        file_ids[id(source)] = save_source_file(conn, batch_id, source, ordinal)
+    if connection_source is not None:
+        save_source_file(conn, batch_id, connection_source, 1)
+    return file_ids
+
+
+def _row_source_file_id(
+    row: StopRow,
+    source_of_row: dict[tuple, tuple[SourceFile, int]],
+    file_ids: dict[int, int],
+) -> int | None:
+    found = source_of_row.get((row.route_code, row.stop, row.trip))
+    if found is None:
+        return None
+    return file_ids.get(id(found[0]))
+
+
 def _validate_agreement_routes(conn_codes: set[str], connection_rows: list[ConnectionRow]) -> None:
     """Every route named by an agreement must exist in the timetable."""
     missing: dict[str, list[str]] = {}
@@ -230,6 +266,8 @@ def import_initial(
     stop_rows: list[StopRow],
     connection_rows: list[ConnectionRow],
     route_names: dict[str, str],
+    stop_sources: list[SourceFile] | None = None,
+    connection_source: SourceFile | None = None,
 ) -> int:
     if not stop_rows:
         raise ServiceError("站点时刻表为空，无法导入。")
@@ -242,6 +280,7 @@ def import_initial(
 
     codes = {row.route_code for row in stop_rows}
     _validate_agreement_routes(codes, connection_rows)
+    source_of_row = _row_source_index(stop_sources or [])
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute("INSERT INTO service_days(service_date) VALUES(?)", (service_date,))
@@ -252,19 +291,8 @@ def import_initial(
                 (code, route_names.get(code, "")),
             )
             route_ids[code] = cur.lastrowid
-        for row in stop_rows:
-            conn.execute(
-                "INSERT INTO stop_times(route_id, stop, trip, arrival, departure) "
-                "VALUES(?, ?, ?, ?, ?)",
-                (route_ids[row.route_code], row.stop, row.trip, row.arrival, row.departure),
-            )
-        for row in connection_rows:
-            conn.execute(
-                "INSERT INTO connections(stop, arr_route, arr_trip, conn_route, min_minutes, max_minutes) "
-                "VALUES(?, ?, ?, ?, ?, ?)",
-                (row.stop, row.arr_route, row.arr_trip, row.conn_route, row.min_minutes, row.max_minutes),
-            )
 
+        # The initial batch is created first so its files can reference it.
         cur = conn.execute(
             "INSERT INTO batches(label, status, kind, selected_routes, coverage_routes, "
             "checked_at, checked_version, note) VALUES(?, 'draft', 'initial', ?, ?, ?, 0, ?)",
@@ -277,6 +305,30 @@ def import_initial(
             ),
         )
         batch_id = cur.lastrowid
+        file_ids = _persist_source_files(conn, batch_id, stop_sources or [], connection_source)
+
+        for row in stop_rows:
+            source_file_id = _row_source_file_id(row, source_of_row, file_ids)
+            conn.execute(
+                "INSERT INTO stop_times(route_id, stop, trip, arrival, departure, "
+                "source_file_id, source_line_no) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                (
+                    route_ids[row.route_code],
+                    row.stop,
+                    row.trip,
+                    row.arrival,
+                    row.departure,
+                    source_file_id,
+                    row.line_no or 0,
+                ),
+            )
+        for row in connection_rows:
+            conn.execute(
+                "INSERT INTO connections(stop, arr_route, arr_trip, conn_route, min_minutes, max_minutes) "
+                "VALUES(?, ?, ?, ?, ?, ?)",
+                (row.stop, row.arr_route, row.arr_trip, row.conn_route, row.min_minutes, row.max_minutes),
+            )
+
         agreement_ids = [r["id"] for r in conn.execute("SELECT id FROM connections ORDER BY id")]
         results = _evaluate(conn, agreement_ids, _load_published_schedule(conn))
         broken = [r for r in results if r["status"] != "ok"]
@@ -442,6 +494,7 @@ def create_upload_batch(
     selected_codes: list[str],
     stop_rows: list[StopRow],
     route_names: dict[str, str],
+    stop_sources: list[SourceFile] | None = None,
 ) -> int:
     selected_codes = list(dict.fromkeys(code.strip() for code in selected_codes if code.strip()))
     if not selected_codes:
@@ -465,6 +518,7 @@ def create_upload_batch(
         )
 
     code_to_id = {r["code"]: r["id"] for r in conn.execute("SELECT id, code FROM routes")}
+    source_of_row = _row_source_index(stop_sources or [])
     conn.execute("BEGIN IMMEDIATE")
     try:
         cur = conn.execute(
@@ -473,11 +527,22 @@ def create_upload_batch(
             (label or "换表批次", ",".join(selected_codes)),
         )
         batch_id = cur.lastrowid
+        file_ids = _persist_source_files(conn, batch_id, stop_sources or [], None)
         for row in stop_rows:
+            source_file_id = _row_source_file_id(row, source_of_row, file_ids)
             conn.execute(
-                "INSERT INTO batch_rows(batch_id, route_id, stop, trip, arrival, departure) "
-                "VALUES(?,?,?,?,?,?)",
-                (batch_id, code_to_id[row.route_code], row.stop, row.trip, row.arrival, row.departure),
+                "INSERT INTO batch_rows(batch_id, route_id, stop, trip, arrival, departure, "
+                "source_file_id, source_line_no) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    batch_id,
+                    code_to_id[row.route_code],
+                    row.stop,
+                    row.trip,
+                    row.arrival,
+                    row.departure,
+                    source_file_id,
+                    row.line_no or 0,
+                ),
             )
         for code, name in route_names.items():
             if name and code in selected_codes:
@@ -684,9 +749,23 @@ def _apply_batch(
         route_id = code_to_id[code]
         conn.execute("DELETE FROM stop_times WHERE route_id=?", (route_id,))
         for row in overlay[code]:
+            provenance = conn.execute(
+                "SELECT source_file_id, source_line_no FROM batch_rows "
+                "WHERE batch_id=? AND route_id=? AND stop=? AND trip=?",
+                (batch["id"], route_id, row.stop, row.trip),
+            ).fetchone()
             conn.execute(
-                "INSERT INTO stop_times(route_id, stop, trip, arrival, departure) VALUES(?,?,?,?,?)",
-                (route_id, row.stop, row.trip, row.arrival, row.departure),
+                "INSERT INTO stop_times(route_id, stop, trip, arrival, departure, "
+                "source_file_id, source_line_no) VALUES(?,?,?,?,?,?,?)",
+                (
+                    route_id,
+                    row.stop,
+                    row.trip,
+                    row.arrival,
+                    row.departure,
+                    provenance["source_file_id"] if provenance else None,
+                    provenance["source_line_no"] if provenance else 0,
+                ),
             )
 
     _apply_options(conn, results, batch["id"])

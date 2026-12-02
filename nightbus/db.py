@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS routes (
     UNIQUE (code)
 );
 
--- Published stop-time rows for the current service day.
+-- Published stop-time rows for the current service day.  The provenance
+-- columns (source_file_id/source_line_no) are added by _migrate so that old
+-- volumes keep their existing table and gain nullable evidence columns.
 CREATE TABLE IF NOT EXISTS stop_times (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     route_id    INTEGER NOT NULL REFERENCES routes(id),
@@ -89,6 +91,24 @@ CREATE TABLE IF NOT EXISTS batches (
     note           TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_batches_status ON batches(status);
+
+-- Exact bytes of every CSV that fed an import or an upload batch.  This is the
+-- "original document" evidence used for supplier re-send verification.
+CREATE TABLE IF NOT EXISTS source_files (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id     INTEGER REFERENCES batches(id) ON DELETE CASCADE,
+    role         TEXT NOT NULL DEFAULT 'stop_times',  -- stop_times | connections
+    filename     TEXT NOT NULL,
+    -- 1-based position among files of the same role inside the batch; same-named
+    -- files in one batch stay distinguishable via id + this ordinal + sha256.
+    file_ordinal INTEGER NOT NULL DEFAULT 1,
+    byte_size    INTEGER NOT NULL,
+    sha256       TEXT NOT NULL,
+    content      BLOB NOT NULL,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_source_files_batch ON source_files(batch_id);
+CREATE INDEX IF NOT EXISTS idx_source_files_hash ON source_files(sha256);
 
 -- Monotonic counter bumped by every publish.  Lets the UI show that a checked
 -- batch was validated against an older published base.
@@ -163,9 +183,50 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone() is not None
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Upgrade volumes created by earlier releases in place."""
+    if not _table_exists(conn, "source_files"):
+        conn.execute(
+            "CREATE TABLE source_files ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "batch_id INTEGER REFERENCES batches(id) ON DELETE CASCADE, "
+            "role TEXT NOT NULL DEFAULT 'stop_times', "
+            "filename TEXT NOT NULL, "
+            "file_ordinal INTEGER NOT NULL DEFAULT 1, "
+            "byte_size INTEGER NOT NULL, "
+            "sha256 TEXT NOT NULL, "
+            "content BLOB NOT NULL, "
+            "created_at TEXT NOT NULL DEFAULT (datetime('now')))"
+        )
+        conn.execute("CREATE INDEX idx_source_files_batch ON source_files(batch_id)")
+        conn.execute("CREATE INDEX idx_source_files_hash ON source_files(sha256)")
+    for table in ("stop_times", "batch_rows"):
+        if not _table_exists(conn, table):
+            continue
+        columns = _table_columns(conn, table)
+        if "source_file_id" not in columns:
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN source_file_id INTEGER "
+                "REFERENCES source_files(id)"
+            )
+        if "source_line_no" not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN source_line_no INTEGER NOT NULL DEFAULT 0")
+
+
 def init_db(path: str) -> None:
     conn = connect(path)
     try:
         conn.executescript(SCHEMA)
+        _migrate(conn)
     finally:
         conn.close()

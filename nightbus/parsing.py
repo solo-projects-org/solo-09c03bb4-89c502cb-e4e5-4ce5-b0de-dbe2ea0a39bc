@@ -24,6 +24,8 @@ class StopRow:
     trip: str
     arrival: int
     departure: int
+    # 1-based line number inside the source CSV (header is line 1).
+    line_no: int = 0
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,7 @@ class ConnectionRow:
     conn_route: str
     min_minutes: int
     max_minutes: int
+    line_no: int = 0
 
 
 STOP_HEADERS: dict[str, tuple[str, ...]] = {
@@ -171,10 +174,18 @@ def parse_stop_times(data: bytes, source: str = "stop_times.csv") -> tuple[list[
                 f"（首次见第 {seen[key]} 行）。同一班次在同一站点仅支持一次停靠。"
             )
         seen[key] = line
-        rows.append(StopRow(code, name, stop, trip, arrival, departure))
+        rows.append(
+            StopRow(code, name, stop, trip, arrival, departure, line_no=line)
+        )
         if name and code not in names:
             names[code] = name
     return rows, names
+
+
+def parse_stop_file(data: bytes, filename: str) -> ParsedStopFile:
+    """Parse one uploaded stop-time CSV and keep the rows grouped with its name."""
+    rows, names = parse_stop_times(data, filename)
+    return ParsedStopFile(filename=filename, rows=tuple(rows), route_names=dict(names))
 
 
 def parse_connections(data: bytes, source: str = "connections.csv") -> list[ConnectionRow]:
@@ -208,5 +219,24 @@ def parse_connections(data: bytes, source: str = "connections.csv") -> list[Conn
                 f"（首次见第 {seen[key]} 行）。"
             )
         seen[key] = line
-        rows.append(ConnectionRow(stop, arr_route, arr_trip, conn_route, min_minutes, max_minutes))
+        rows.append(
+            ConnectionRow(
+                stop, arr_route, arr_trip, conn_route, min_minutes, max_minutes, line_no=line
+            )
+        )
     return rows
+
+
+def first_differing_offset(left: bytes, right: bytes) -> int | None:
+    """1-based offset of the first differing byte, or None when identical."""
+    if left == right:
+        return None
+    for index, (a, b) in enumerate(zip(left, right), start=1):
+        if a != b:
+            return index
+    return min(len(left), len(right)) + 1
+
+
+def line_of_offset(data: bytes, offset: int) -> int:
+    """1-based line number that a byte offset falls on (newline ends a line)."""
+    return data.count(b"\n", 0, max(0, offset - 1)) + 1
